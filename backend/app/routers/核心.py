@@ -3,12 +3,20 @@ from pydantic import BaseModel
 
 from app.db import 连接
 from app.modules import 桥纽栈
+from app.modules.扇出宽度闸 import 扇出异常
 
 api = APIRouter()
 
 
 def 行(r):
     return dict(r) if r is not None else None
+
+
+def 错包(e):
+    """满支回包固定错码桥扇出；详情带结构化错码供前端分键。"""
+    if isinstance(e, 扇出异常):
+        return HTTPException(400, {"错码": e.错码, "detail": str(e)})
+    return HTTPException(400, str(e))
 
 
 @api.get("/健康")
@@ -74,9 +82,43 @@ def 列试():
 
 
 @api.get("/拆缆账")
-def 列拆():
+def 列拆(父桥号: str = ""):
     c = 连接()
-    rows = [行(r) for r in c.execute("SELECT * FROM 拆缆账 ORDER BY 记时 DESC").fetchall()]
+    if 父桥号:
+        rows = [
+            行(r)
+            for r in c.execute(
+                "SELECT * FROM 拆缆账 WHERE 父桥号=? ORDER BY 记时 DESC",
+                (父桥号,),
+            ).fetchall()
+        ]
+    else:
+        rows = [行(r) for r in c.execute("SELECT * FROM 拆缆账 ORDER BY 记时 DESC").fetchall()]
+    c.close()
+    return rows
+
+
+@api.get("/料头")
+def 列料头():
+    c = 连接()
+    rows = [行(r) for r in c.execute("SELECT * FROM 料头 ORDER BY 料键").fetchall()]
+    c.close()
+    return rows
+
+
+@api.get("/扇闸册")
+def 列闸证(父桥号: str = ""):
+    c = 连接()
+    if 父桥号:
+        rows = [
+            行(r)
+            for r in c.execute(
+                "SELECT * FROM 扇闸册 WHERE 父桥号=? ORDER BY 记时 DESC",
+                (父桥号,),
+            ).fetchall()
+        ]
+    else:
+        rows = [行(r) for r in c.execute("SELECT * FROM 扇闸册 ORDER BY 记时 DESC").fetchall()]
     c.close()
     return rows
 
@@ -105,7 +147,7 @@ def 成对():
     try:
         return 桥纽栈.演示成对(c)
     except 桥纽栈.桥纽异常 as e:
-        raise HTTPException(400, str(e)) from e
+        raise 错包(e) from e
     finally:
         c.close()
 
@@ -120,7 +162,24 @@ def 建桥(body: 建桥体):
     try:
         return 桥纽栈.演示建桥(c, body.域号)
     except 桥纽栈.桥纽异常 as e:
-        raise HTTPException(400, str(e)) from e
+        raise 错包(e) from e
+    finally:
+        c.close()
+
+
+class 父桥体(BaseModel):
+    桥号: str = ""
+
+
+@api.post("/立父桥")
+def 立父桥(body: 父桥体):
+    from app.modules.扇出宽度闸 import 立父桥 as _立
+
+    c = 连接()
+    try:
+        return _立(c, body.桥号)
+    except 桥纽栈.桥纽异常 as e:
+        raise 错包(e) from e
     finally:
         c.close()
 
@@ -136,7 +195,59 @@ def 挂缆(body: 挂缆体):
     try:
         return 桥纽栈.挂缆入桥(c, body.桥号, body.口名)
     except 桥纽栈.桥纽异常 as e:
-        raise HTTPException(400, str(e)) from e
+        raise 错包(e) from e
+    finally:
+        c.close()
+
+
+class 父桥号体(BaseModel):
+    父桥号: str = ""
+
+
+@api.post("/演闸证半写")
+def 演半写(body: 父桥号体):
+    from app.modules.扇出宽度闸 import 演闸证半写 as _演
+
+    c = 连接()
+    try:
+        return _演(c, body.父桥号)
+    except 桥纽栈.桥纽异常 as e:
+        raise 错包(e) from e
+    finally:
+        c.close()
+
+
+class 清残体(BaseModel):
+    证号: str
+
+
+@api.post("/清闸证残")
+def 清残(body: 清残体):
+    from app.modules.扇出宽度闸 import 清残 as _清
+
+    c = 连接()
+    try:
+        return _清(c, body.证号)
+    except 桥纽栈.桥纽异常 as e:
+        raise 错包(e) from e
+    finally:
+        c.close()
+
+
+class 外桥证体(BaseModel):
+    父桥号: str
+    证号: str
+
+
+@api.post("/外桥证抬支")
+def 外桥证(body: 外桥证体):
+    from app.modules.扇出宽度闸 import 外桥证抬支 as _抬
+
+    c = 连接()
+    try:
+        return _抬(c, body.父桥号, body.证号)
+    except 桥纽栈.桥纽异常 as e:
+        raise 错包(e) from e
     finally:
         c.close()
 

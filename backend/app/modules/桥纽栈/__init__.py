@@ -17,6 +17,13 @@ def 新号(前缀: str) -> str:
     return f"{前缀}-{uuid.uuid4().hex[:10]}"
 
 
+def _加列(c, 表: str, 列定义: str) -> None:
+    列名 = 列定义.split()[0]
+    已有 = {r[1] for r in c.execute(f"PRAGMA table_info({表})").fetchall()}
+    if 列名 not in 已有:
+        c.execute(f"ALTER TABLE {表} ADD COLUMN {列定义}")
+
+
 def 初始化(c) -> None:
     c.executescript(
         """
@@ -71,11 +78,37 @@ CREATE TABLE IF NOT EXISTS 空桩 (
 );
 """
     )
+    # 扇出宽度闸：权威钉父桥行（支数），扇闸册只发快照证，不另立计数册。
+    c.executescript(
+        """
+CREATE TABLE IF NOT EXISTS 料头 (
+  料键 TEXT PRIMARY KEY,
+  料值 TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS 扇闸册 (
+  证号 TEXT PRIMARY KEY,
+  父桥号 TEXT NOT NULL,
+  缆号 TEXT NOT NULL DEFAULT '',
+  支数 INTEGER NOT NULL,
+  态 TEXT NOT NULL DEFAULT '有效',
+  记时 TEXT NOT NULL
+);
+"""
+    )
+    _加列(c, "桥盘台", "桥级 TEXT NOT NULL DEFAULT '子'")
+    _加列(c, "桥盘台", "支数 INTEGER NOT NULL DEFAULT 0")
+    _加列(c, "挂缆单", "闸证号 TEXT NOT NULL DEFAULT ''")
+    _加列(c, "拆缆账", "父桥号 TEXT NOT NULL DEFAULT ''")
+    c.execute(
+        "INSERT OR IGNORE INTO 料头(料键,料值) VALUES(?,?)",
+        ("扇出上限", "3"),
+    )
+    c.commit()
 
 
 def 演示清台(c) -> dict:
     初始化(c)
-    for t in ("拆缆账", "通断试", "挂缆单", "桥盘台", "对端口", "网域袋"):
+    for t in ("拆缆账", "通断试", "挂缆单", "扇闸册", "桥盘台", "对端口", "网域袋"):
         c.execute(f"DELETE FROM {t}")
     ts = 现在()
     c.execute(
@@ -96,8 +129,11 @@ def 总览(c) -> dict:
         "对数": c.execute("SELECT COUNT(*) FROM 对端口").fetchone()[0],
         "活对": c.execute("SELECT COUNT(*) FROM 对端口 WHERE 态='活'").fetchone()[0],
         "桥数": c.execute("SELECT COUNT(*) FROM 桥盘台").fetchone()[0],
+        "父桥数": c.execute("SELECT COUNT(*) FROM 桥盘台 WHERE 桥级='父'").fetchone()[0],
         "挂缆数": c.execute("SELECT COUNT(*) FROM 挂缆单 WHERE 态!='卸'").fetchone()[0],
         "忙缆": c.execute("SELECT COUNT(*) FROM 挂缆单 WHERE 态='忙'").fetchone()[0],
+        "扇闸数": c.execute("SELECT COUNT(*) FROM 扇闸册 WHERE 态='有效'").fetchone()[0],
+        "残票数": c.execute("SELECT COUNT(*) FROM 扇闸册 WHERE 态='残'").fetchone()[0],
         "试次": c.execute("SELECT COUNT(*) FROM 通断试").fetchone()[0],
         "拆账行": c.execute("SELECT COUNT(*) FROM 拆缆账").fetchone()[0],
     }
@@ -173,13 +209,42 @@ def 挂缆入桥(c, 桥号: str = "", 口名: str = "") -> dict:
     if 已:
         raise 桥纽异常("口已挂缆")
     ts = 现在()
-    缆号 = 新号("缆")
-    c.execute(
-        "INSERT INTO 挂缆单(缆号,口名,桥号,域号,态,挂时) VALUES(?,?,?,?,?,?)",
-        (缆号, 口名, 桥["桥号"], 域号, "挂", ts),
-    )
-    c.commit()
-    return {"缆号": 缆号, "口名": 口名, "桥号": 桥["桥号"], "总览": 总览(c)}
+    if 桥["桥级"] != "父":
+        # 子桥：沿用单缆挂口，不入扇闸册。
+        缆号 = 新号("缆")
+        c.execute(
+            "INSERT INTO 挂缆单(缆号,口名,桥号,域号,态,挂时) VALUES(?,?,?,?,?,?)",
+            (缆号, 口名, 桥["桥号"], 域号, "挂", ts),
+        )
+        c.commit()
+        return {"缆号": 缆号, "口名": 口名, "桥号": 桥["桥号"], "总览": 总览(c)}
+    # 父桥挂支：单连接单事务串行化，双挂对撞只进一支。
+    from app.modules import 扇出宽度闸
+
+    c.execute("BEGIN IMMEDIATE")
+    try:
+        重查 = c.execute("SELECT * FROM 桥盘台 WHERE 桥号=?", (桥["桥号"],)).fetchone()
+        占 = c.execute(
+            "SELECT 1 FROM 挂缆单 WHERE 口名=? AND 态!='卸'", (口名,)
+        ).fetchone()
+        if 占:
+            c.rollback()
+            raise 桥纽异常("口已挂缆")
+        缆号, 证号, 支数 = 扇出宽度闸.挂支(c, 重查, 口名, 域号, ts)
+        c.commit()
+    except BaseException:
+        c.rollback()
+        raise
+    return {
+        "ok": True,
+        "缆号": 缆号,
+        "口名": 口名,
+        "桥号": 桥["桥号"],
+        "父桥号": 桥["桥号"],
+        "闸证号": 证号,
+        "支数": 支数,
+        "总览": 总览(c),
+    }
 
 
 def 占忙点(c, 缆号: str = "") -> dict:
@@ -256,8 +321,13 @@ def 桥纽核(c) -> dict:
         ).fetchone()
         if not 对:
             问题.append(f"缆{缆['缆号']}口不在活对")
+    from app.modules import 扇出宽度闸
+
+    扇出问题, 扇出明细 = 扇出宽度闸.核扇出(c)
+    问题.extend(扇出问题)
     return {
         "核对位": "通过" if not 问题 else "漂移",
         "问题": 问题,
+        "扇出": 扇出明细,
         "总览": 总览(c),
     }

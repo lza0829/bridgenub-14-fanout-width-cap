@@ -27,10 +27,13 @@ export default function 联通屏() {
   return (
     <div className="卡">
       <h2>联通屏</h2>
-      <p>清台后成对、建桥、挂缆，再占忙强拆看拆缆账；空桩供邻题扩展。</p>
+      <p>清台后成对、建桥、立父桥、挂支，满支再挂失败闭；空桩供邻题扩展。</p>
       <div className="钮行">
         <button className="主" onClick={() => 跑(() => 发("/演示清台"))}>演示清台</button>
         <button className="次主" onClick={() => 跑(() => 发("/演示成对"))}>演示成对</button>
+        <button onClick={() => 跑(() => 发("/演示建桥", { 域号: "域甲" }))}>演示建桥</button>
+        <button onClick={() => 跑(() => 发("/立父桥", {}))}>立父桥</button>
+        <button onClick={() => 跑(() => 发("/挂缆入桥", {}))}>挂支入桥</button>
         <button onClick={() => 刷新()}>刷新</button>
       </div>
       {错 && <p className="错">{错}</p>}

@@ -19,6 +19,14 @@ export async function 发(path, body = {}) {
   } catch {
     data = { raw: t };
   }
-  if (!r.ok) throw new Error(data.detail || t || r.statusText);
+  if (!r.ok) {
+    // 满支回包固定错码桥扇出：detail 为 {错码, detail} 结构化袋。
+    const 错码 = data?.detail?.错码 || "";
+    const 文 = data?.detail?.detail || data?.detail || t || r.statusText;
+    const e = new Error(文);
+    e.错码 = 错码;
+    e.状态 = r.status;
+    throw e;
+  }
   return data;
 }
